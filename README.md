@@ -8,14 +8,15 @@ also plan workouts.
 No subscription. No ads. No account needed. You bring your own Groq API key, and
 the app runs on your phone as a web app.
 
-Status: **phase 1 is built**. The diary, profile targets, water and backup work
-on this phone. Barcode, exercise and AI come in the next phases.
+Status: **phase 2 is built**. The diary, profile targets, water, backup, web
+search and barcode scan work on this phone. Exercise and AI come in the next
+phases.
 
 ---
 
 ## Table of contents
 
-0. [Run it (phase 1)](#0-run-it-phase-1)
+0. [Run it (phase 2)](#0-run-it-phase-2)
 1. [What Checker is](#1-what-checker-is)
 2. [Who it is for](#2-who-it-is-for)
 3. [How it compares to Cronometer and MyFitnessPal](#3-how-it-compares-to-cronometer-and-myfitnesspal)
@@ -44,11 +45,11 @@ on this phone. Barcode, exercise and AI come in the next phases.
 
 ---
 
-## 0. Run it (phase 1)
+## 0. Run it (phase 2)
 
 ```
 python3 -m http.server 8080     # then open http://localhost:8080
-node --test test/*.test.mjs    # 30 unit tests
+node --test test/*.test.mjs    # 52 unit tests
 node tools/make-icons.mjs      # redraws the icons
 ```
 
@@ -56,14 +57,19 @@ What works right now:
 
 - Diary for any day, with breakfast, lunch, dinner and snacks.
 - Custom foods with per-100 g numbers, servings, and a gram picker.
+- Food search in Open Food Facts, with a cache.
+- Barcode scan with the camera, from a photo, or by typing the number.
+- Optional USDA search with your own free key.
 - Profile targets from Mifflin-St Jeor, with an optional calorie override.
 - Water with quick add and undo.
 - JSON export and hardened JSON import.
 - Install to the home screen; offline shell.
-- Strict Content Security Policy, no innerHTML, no network calls at all.
+- Strict Content Security Policy, no innerHTML, no remote code.
 
-Not yet: barcode, search of public databases, exercise, AI. Phase 1 is metric
-only (kg, cm, ml, g).
+Not yet: exercise, AI. Units are metric only (kg, cm, ml, g).
+
+The camera and the offline shell need `https://`. On a plain `http://` address,
+Checker shows the photo button and the typed barcode instead.
 
 ---
 
@@ -313,16 +319,38 @@ Every screen works with one thumb and with the keyboard open.
 - Quick add buttons and an undo.
 - One water line per day, plus entries with a timestamp.
 
-### 10.4 Barcode scan
+### 10.4 Food search and barcode scan
 
-- Live camera, rear lens, with a scan frame and a torch button on Android.
-- Formats: EAN-8, EAN-13, UPC-A, UPC-E, Code 128, Code 39, ITF, QR.
-- Lookup in Open Food Facts by code. On a hit, open the food detail screen with
-  the label numbers filled in.
-- On a miss: offer "add this product" (add to Open Food Facts, optional, needs a
-  free account) or "save as a custom food" (local, instant).
-- Caches every scanned product on the device, so a re-scan works offline.
-- Beeps and vibrates once on a read.
+Open the Add screen and pick one of three tabs: **Search web**, **Scan barcode**,
+or **My foods**.
+
+Search:
+
+- The word goes to `search.openfoodfacts.org`. Up to 12 foods come back, each
+  with energy and macros per 100 g.
+- One search every 1.2 seconds at most. The answer is cached for 7 days, so a
+  repeat search works offline.
+- If you saved a USDA key, its results are added to the same list and marked
+  "USDA".
+- Tap a food to set the amount. Add it, and the food is also saved to My foods,
+  so it works offline next time.
+
+Barcode:
+
+- Checker has its own EAN-13 and UPC-A reader in `js/barcode.js`. It reads about
+  28 pixel rows per frame and accepts a code only when the check digit matches.
+  There is no third-party library, so no remote code runs on your phone.
+- Start the camera (rear lens if the phone has one) and hold the barcode in the
+  frame. The app also reads a photo, or a number you type.
+- The number goes to Open Food Facts. On a hit you get the amount screen. On a
+  miss the app says so and offers a custom food.
+- Every product is cached for 30 days, so a second scan of the same box works
+  offline.
+- Fast-moving barcodes on curved packs are hard to read. If a scan fails, use
+  the photo button or type the number.
+
+Every food carries a quality mark: `label` (package numbers), `curated` (USDA
+reference data), `crowd` (Open Food Facts users), or `model` (AI estimate, later).
 
 ### 10.5 AI photo log
 
@@ -539,10 +567,16 @@ Which model to choose:
 - Product by barcode: `GET /api/v3/product/{barcode}.json`
 - Add `?fields=product_name,brands,nutriments,quantity,serving_size` to keep the
   answer small.
-- Search: `GET /api/v3/search?search_terms=...` — use it on submit, never on
-  each keystroke.
-- Required header: `User-Agent: Checker/0.1 (you@example.com)`. Without it, your
-  traffic looks like a bot.
+- Search: on 9 December 2026, `/api/v3/search`, `/api/v2/search` and
+  `cgi/search.pl` answered 503 to callers without an Open Food Facts account.
+  Checker does not use them.
+- Text search uses their separate service:
+  `GET https://search.openfoodfacts.org/search?q=...&page_size=12`. It is open,
+  needs no key, and allows browser calls. Read `hits[]`; each hit has `code`,
+  `product_name`, `brands` and `nutriments`.
+- A browser cannot set `User-Agent`: the Fetch standard forbids that header.
+  Checker sends its own origin and never pretends to be another client.
+- Call search on a button press, never on each keystroke.
 - Limits: 15 product reads per minute per IP, 10 searches per minute per IP.
 - Licence: Open Database License (ODbL). You must credit Open Food Facts.
 - Gotcha: codes are normalised. A 12-digit UPC is padded to 13 digits, so
@@ -553,7 +587,10 @@ Which model to choose:
 
 ### USDA FoodData Central (generic foods)
 
-- Request a free key at `fdc.nal.usda.gov`.
+- Request a free key at `fdc.nal.usda.gov`. It is free and optional.
+- The key lives in IndexedDB on the device. It never goes into a backup.
+- The answer gives nutrients per 100 g. Read them by `nutrientNumber`: 208
+  energy, 203 protein, 205 carbohydrate, 204 fat, 291 fibre, 269 sugar.
 - Search endpoint: `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=...`
 - Use it for foods without barcodes: raw meat, rice, fruit, vegetables.
 - US government data, public domain. No attribution required, but credit is
@@ -647,12 +684,17 @@ Phase 1 — diary
 - [x] Water
 - [x] JSON export and import
 
-Phase 2 — data
+Phase 2 — data (done)
 
-- [ ] Open Food Facts search, with cache
-- [ ] USDA search with a free key
-- [ ] Barcode scan (ZXing WASM, camera and gallery)
-- [ ] Food quality marks and "no data" handling
+- [x] Open Food Facts text search through `search.openfoodfacts.org`, with a
+      7-day cache
+- [x] The search endpoint at `world.openfoodfacts.org` needs an account now, so
+      Checker does not use it
+- [x] Barcode scan with an own EAN-13 and UPC-A reader: camera, photo, typed
+      number. No ZXing and no other third-party library, so the CSP stays strict.
+- [x] USDA search with the user's own free key (optional)
+- [x] Food quality marks and "no data" handling: a nutrient that a food does
+      not list shows a dash, never a false zero
 
 Phase 3 — exercise
 
@@ -693,13 +735,16 @@ size. That keeps the code readable and the app fast on an old phone.
 │  ├─ db.js              IndexedDB wrapper
 │  ├─ calc.js            BMR, TDEE, MET, macros (pure, tested)
 │  ├─ validate.js        sanitizers and record validators
+│  ├─ off.js             Open Food Facts search and product lookup
+│  ├─ usda.js            USDA FoodData Central (optional key)
+│  ├─ barcode.js         EAN-13 and UPC-A reader, camera helpers
 │  └─ backup.js          JSON export and hardened import
 ├─ test/                 unit tests
 ├─ tools/make-icons.mjs  draws the PNG icons with no dependencies
 └─ icons/
 ```
 
-Later phases add `food.js`, `scan.js`, `ai.js`, `workout.js` and `data/met.js`.
+Later phases add `ai.js`, `workout.js` and `data/met.js`.
 
 Rules for contributions:
 
@@ -713,12 +758,15 @@ Local run: any static server, for example `python3 -m http.server 8080`. Open
 secure.
 
 Tests: `node --test test/*.test.mjs`. They cover every formula and every
-validator, including hostile backup files.
+validator, including hostile backup files. The barcode tests draw an EAN-13 and
+a UPC-A picture in memory and read it back, so a decode error fails a test.
 
 Security rules this code follows:
 
 - A strict CSP in `index.html`: no inline script, no inline style attribute, no
-  remote host, `connect-src 'none'` in phase 1.
+  remote script. `connect-src` lists only the three food hosts.
+- Network answers are rebuilt by `validate.js` before they are stored, the same
+  way as a backup file.
 - No `innerHTML`, no `eval`, no `new Function`.
 - Every record is rebuilt field by field in `validate.js`, so a strange key in a
   backup file is dropped, and `__proto__` is rejected.
