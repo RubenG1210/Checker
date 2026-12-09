@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  candidateCodes,
   dedupeFoods,
   foodFromHit,
   foodFromProduct,
@@ -66,6 +67,33 @@ test('a product without a name or energy is refused', () => {
   assert.equal(foodFromProduct({ ...product, nutriments: {} }), null);
   assert.equal(foodFromProduct({ ...product, code: 'abc' }), null);
   assert.equal(foodFromProduct(null), null);
+});
+
+test('a product name is found in another field when the first is empty', () => {
+  assert.equal(foodFromProduct({ ...product, product_name: '', product_name_en: 'Hazelnut spread' }).name, 'Hazelnut spread');
+  assert.equal(foodFromProduct({ ...product, product_name: '', product_name_en: '', generic_name: 'Spread' }).name, 'Spread');
+});
+
+test('salt comes from sodium when the label gives no salt', () => {
+  assert.equal(mapNutriments({ sodium_100g: 1.2 }).salt, 3);
+  assert.equal(mapNutriments({ sodium_100g: 0.3 }).salt, 0.75);
+  assert.equal(mapNutriments({ salt_100g: 0.5, sodium_100g: 1.2 }).salt, 0.5);
+  assert.equal(mapNutriments({}).salt, null);
+});
+
+test('serving grams come from the label text when the number is missing', () => {
+  const cup = foodFromProduct({ ...product, serving_quantity: undefined, serving_size: '1 cup (30 g)' });
+  assert.deepEqual(cup.servings, [{ label: '1 cup (30 g)', grams: 30 }]);
+  const drink = foodFromProduct({ ...product, serving_size: '', serving_quantity: 250, serving_quantity_unit: 'ml' });
+  assert.deepEqual(drink.servings, [{ label: '250 ml', grams: 250 }]);
+});
+
+test('a 12 digit UPC also tries its 13 digit form', () => {
+  assert.deepEqual(candidateCodes('301762042200'), ['301762042200', '0301762042200']);
+  assert.deepEqual(candidateCodes('0301762042200'), ['0301762042200', '301762042200']);
+  assert.deepEqual(candidateCodes('3017620422003'), ['3017620422003']);
+  assert.deepEqual(candidateCodes('12'), []);
+  assert.deepEqual(candidateCodes(null), []);
 });
 
 test('brands as a list use the first name without the language tag', () => {
