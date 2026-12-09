@@ -1,6 +1,6 @@
 // Service worker. Same-origin GET only. Nothing from another host is cached.
 
-const CACHE = 'checker-v1';
+const CACHE = 'checker-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -12,6 +12,10 @@ const ASSETS = [
   './js/calc.js',
   './js/validate.js',
   './js/backup.js',
+  './js/off.js',
+  './js/add.js',
+  './js/usda.js',
+  './js/barcode.js',
   './icons/icon-192.png',
 ];
 
