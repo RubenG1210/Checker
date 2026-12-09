@@ -14,8 +14,34 @@ phases.
 
 ---
 
+## Backup and restore
+
+You can always get a working version of Checker back. Every finished phase is a
+tag in GitHub.
+
+- **See the tags:** open https://github.com/RubenG1210/Checker/tags. Each tag is
+  one saved version. `v0.1-phase1` is the first diary. `v0.2-phase2` adds food
+  search and barcode scan.
+- **See the whole history:** open
+  https://github.com/RubenG1210/Checker/commits/main. Each line is one saved
+  change, newest first.
+- **Get a version back:** run
+  `git clone https://github.com/RubenG1210/Checker.git`, then `cd Checker`, then
+  `git checkout v0.1-phase1`. Start it with
+  `python3 -m http.server 8080` and open http://localhost:8080. The app runs
+  from that old version. Do not open `index.html` as a file: browsers block it.
+- **Do risky work on a branch:** before a big change, run
+  `git checkout -b try-something`. `main` keeps working, and the tags do not
+  move. If the branch is bad, delete it and use `main` again.
+- **Your food data is safe.** The diary lives in the phone's browser, not in the
+  repo. Restoring old code does not touch it. To back up the data itself, use
+  **Settings → Export backup** in the app, and keep the JSON file.
+
+---
+
 ## Table of contents
 
+- [Backup and restore](#backup-and-restore)
 0. [Run it (phase 2)](#0-run-it-phase-2)
 1. [What Checker is](#1-what-checker-is)
 2. [Who it is for](#2-who-it-is-for)
