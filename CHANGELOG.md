@@ -6,6 +6,13 @@ date, then tag that commit in GitHub.
 
 ## [Unreleased]
 
+- The camera has a box to aim at. Put the barcode inside the box, with the bars
+  across it. The rest of the view is dark, so the box is easy to find.
+- Barcode data is more complete. A 12-digit UPC number also looks up its
+  13-digit form, and the other way round. A product name is read from another
+  field when the first is empty. Salt is worked out from sodium when the label
+  gives no salt. The serving grams are read from labels like "1 cup (30 g)".
+  A typed number with a wrong check digit gets a hint to check the digits.
 - Barcode reading is stronger. The phone's own barcode reader is tried first
   when the browser has one. Checker's reader now also reads a barcode that lies
   up the photo instead of across it, and reads smaller bars. Photos are kept at
