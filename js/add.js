@@ -5,7 +5,7 @@
 import { el, fmt, relativeDay, toast } from './ui.js';
 import * as db from './db.js';
 import { LIMITS, MEALS, cleanEntry, cleanFood, newId } from './validate.js';
-import { fetchProduct, searchFoods } from './off.js';
+import { dedupeFoods, fetchProduct, searchFoods } from './off.js';
 import { isValidKey as isValidUsdaKey, searchUsda } from './usda.js';
 import {
   cameraAvailable,
@@ -26,6 +26,11 @@ import {
   sourceNames,
   state,
 } from './app.js';
+
+// The full answer from the last search, and the filter setting. Both stay in
+// this module so the shell does not need to know about them.
+let allResults = [];
+let onePerFood = true;
 
 function screenAdd() {
   const wrap = el('div');
@@ -128,6 +133,24 @@ function searchCard() {
     card.append(el('p', { class: 'notice warn', text: state.usdaNote }));
   }
 
+  const filter = el('button', {
+    class: 'chip',
+    type: 'button',
+    text: 'One per food',
+    'aria-pressed': onePerFood ? 'true' : 'false',
+    onclick: () => {
+      onePerFood = !onePerFood;
+      applyFilter();
+      render();
+    },
+  });
+  card.append(
+    el('div', { class: 'field' },
+      el('span', { class: 'muted', text: 'Show' }),
+      el('div', { class: 'chips' }, filter)
+    )
+  );
+
   if (state.add.results.length) {
     const list = el('ul', { class: 'list' });
     for (const food of state.add.results) {
@@ -174,6 +197,7 @@ async function runSearch() {
   state.add.busy = true;
   state.add.status = 'Searching…';
   state.add.results = [];
+  allResults = [];
   render();
 
   const cacheKey = `search:${query.toLowerCase()}`;
@@ -202,12 +226,27 @@ async function runSearch() {
     }
   }
 
-  state.add.results = results;
+  allResults = results;
   state.add.busy = false;
-  state.add.status = results.length
-    ? `${results.length} foods found. Tap one to set the amount.`
-    : 'No food found. Try a shorter word.';
+  applyFilter();
   render();
+}
+
+// The filter keeps one entry per food name. The best scored entry wins: more
+// nutrients, more scans, a more complete record.
+function applyFilter() {
+  const all = allResults || [];
+  state.add.results = onePerFood ? dedupeFoods(all) : all.slice();
+  if (!all.length) {
+    state.add.status = 'No food found. Try a shorter word.';
+    return;
+  }
+  const hidden = all.length - state.add.results.length;
+  if (onePerFood && hidden > 0) {
+    state.add.status = `${state.add.results.length} foods shown. ${hidden} near-duplicates hidden. Tap one to set the amount.`;
+  } else {
+    state.add.status = `${state.add.results.length} foods found. Tap one to set the amount.`;
+  }
 }
 
 function adoptFood(food, remote) {
@@ -559,6 +598,7 @@ function quantityPanel(food) {
         state.add.food = null;
         state.add.remote = false;
         state.add.results = [];
+        allResults = [];
         state.add.status = '';
         location.hash = '#/today';
         toast('Food added');
