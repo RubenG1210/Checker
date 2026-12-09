@@ -10,6 +10,7 @@ import { isValidKey as isValidUsdaKey, searchUsda } from './usda.js';
 import {
   cameraAvailable,
   decodeEan13,
+  decodeEan13Any,
   grabFrame,
   imageToImageData,
   startCamera,
@@ -31,6 +32,32 @@ import {
 // this module so the shell does not need to know about them.
 let allResults = [];
 let onePerFood = true;
+
+// Chrome and Android can read barcodes themselves. That reader copes with a
+// turned or tilted barcode, so Checker asks it first and keeps its own reader
+// as the fallback. Safari does not have it yet.
+let browserReader;
+async function nativeCode(source) {
+  if (typeof window.BarcodeDetector !== 'function') return null;
+  try {
+    if (browserReader === undefined) {
+      const supported = typeof window.BarcodeDetector.getSupportedFormats === 'function'
+        ? await window.BarcodeDetector.getSupportedFormats()
+        : [];
+      const formats = ['ean_13', 'upc_a', 'upc_e'].filter((name) => supported.includes(name));
+      browserReader = formats.length ? new window.BarcodeDetector({ formats }) : null;
+    }
+    if (!browserReader) return null;
+    const hits = await browserReader.detect(source);
+    for (const hit of hits) {
+      const digits = String(hit.rawValue || '').replace(/\D/g, '');
+      if (digits.length >= 6) return digits;
+    }
+  } catch {
+    browserReader = null;
+  }
+  return null;
+}
 
 function screenAdd() {
   const wrap = el('div');
@@ -403,32 +430,55 @@ function scanTick() {
   if (code) {
     stopScan();
     lookupCode(code);
+    return;
+  }
+  // The browser reader is slower than the row reader, so ask it about once a
+  // second, not on every frame.
+  if (!state.scan.checking && Date.now() - (state.scan.lastNativeAt || 0) > 900) {
+    state.scan.checking = true;
+    state.scan.lastNativeAt = Date.now();
+    nativeCode(canvas).then((found) => {
+      state.scan.checking = false;
+      if (found && state.scan.active) {
+        stopScan();
+        lookupCode(found);
+      }
+    });
   }
 }
 
 async function decodePhoto(file) {
   const canvas = document.createElement('canvas');
+  let source;
   if (typeof createImageBitmap === 'function') {
-    const bitmap = await createImageBitmap(file);
-    const frame = imageToImageData(bitmap, canvas, 1000);
-    if (bitmap.close) bitmap.close();
-    return frame ? decodeEan13(frame, { maxRows: 48 }) : null;
+    try {
+      source = await createImageBitmap(file);
+    } catch {
+      source = null;
+    }
   }
-  const image = await new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const node = new Image();
-    node.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve(node);
-    };
-    node.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('That photo did not load.'));
-    };
-    node.src = url;
-  });
-  const frame = imageToImageData(image, canvas, 1000);
-  return frame ? decodeEan13(frame, { maxRows: 48 }) : null;
+  if (!source) {
+    source = await new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const node = new Image();
+      node.onload = () => {
+        URL.revokeObjectURL(url);
+        resolve(node);
+      };
+      node.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('That photo did not load.'));
+      };
+      node.src = url;
+    });
+  }
+  // Bigger than the old 1000 px, so a small barcode keeps enough pixels.
+  const frame = imageToImageData(source, canvas, 1400);
+  if (source.close) source.close();
+  if (!frame) return null;
+  const fromBrowser = await nativeCode(canvas);
+  if (fromBrowser) return fromBrowser;
+  return decodeEan13Any(frame, { maxRows: 80 });
 }
 
 async function lookupCode(rawCode) {
