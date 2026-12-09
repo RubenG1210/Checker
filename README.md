@@ -75,7 +75,7 @@ tag in GitHub.
 
 ```
 python3 -m http.server 8080     # then open http://localhost:8080
-node --test test/*.test.mjs    # 57 unit tests
+node --test test/*.test.mjs    # 59 unit tests
 node tools/make-icons.mjs      # redraws the icons
 ```
 
@@ -249,10 +249,12 @@ key. The app shows a clear "AI off" badge.
 ### If the camera does not work
 
 - The page must be on `https://`. Browsers block the camera on plain `http://`.
+  A LAN address such as `http://192.168.1.10:8080` is plain `http://`, so the
+  camera stays off there. Use a published `https://` address for the camera.
 - iOS: allow Camera for Safari in Settings → Safari → Camera.
 - Android: allow Camera for Chrome in the app permissions.
 - Fallback: every scan screen also accepts a photo from the gallery. This works
-  even when live camera access fails.
+  even when live camera access fails. The typed barcode always works.
 
 ## 7. Getting a Groq API key
 
@@ -366,17 +368,27 @@ Search:
 
 Barcode:
 
-- Checker has its own EAN-13 and UPC-A reader in `js/barcode.js`. It reads about
-  28 pixel rows per frame and accepts a code only when the check digit matches.
-  There is no third-party library, so no remote code runs on your phone.
+- On Chrome and Android, the phone's own barcode reader reads the code when the
+  browser has one. Safari does not have it yet, so Checker uses its own reader
+  in `js/barcode.js`. That reader looks along the rows and then along the
+  columns, so a barcode that lies up the photo works too, and it accepts a code
+  only when the check digit matches. There is no third-party library, so no
+  remote code runs on your phone.
+- A photo is kept at 1400 px on the long side, so small bars keep enough pixels.
+  A photo of a barcode that fills about half the frame reads best.
+- The camera checks about four frames a second. The phone's own reader is asked
+  about once a second.
 - Start the camera (rear lens if the phone has one) and hold the barcode in the
-  frame. The app also reads a photo, or a number you type.
+  frame. The app also reads a photo, or a number you type. The typed number
+  always works, with or without the spaces on the package.
 - The number goes to Open Food Facts. On a hit you get the amount screen. On a
   miss the app says so and offers a custom food.
 - Every product is cached for 30 days, so a second scan of the same box works
   offline.
 - Fast-moving barcodes on curved packs are hard to read. If a scan fails, use
   the photo button or type the number.
+- The camera needs a secure address: `https://` or `localhost`. A phone on
+  `http://192.168.x.x:8080` has no camera button, and the app says why.
 
 Every food carries a quality mark: `label` (package numbers), `curated` (USDA
 reference data), `crowd` (Open Food Facts users), or `model` (AI estimate, later).
@@ -613,6 +625,9 @@ Which model to choose:
   strings yourself.
 - Gotcha: many products have only the label nutrients, so vitamins are empty.
   Show "no data", not zero.
+- Gotcha: a product can exist and still have no energy value. Checker then says
+  "That product has no usable numbers", because a food without energy cannot be
+  logged.
 
 ### USDA FoodData Central (generic foods)
 
@@ -838,6 +853,11 @@ without showing it first.
 **What if Groq stops free access?**
 The rest of the app still works. The AI screens show "AI off". You can point the
 same code at any OpenAI-compatible endpoint.
+
+**Why is there no camera on my phone?**
+The page must be on `https://`. A LAN address such as `http://192.168.1.10:8080`
+is not secure, so browsers block the camera. Publish the app on GitHub Pages or
+Cloudflare Pages for a free `https://` address, and the camera button appears.
 
 ## 23. Glossary
 
