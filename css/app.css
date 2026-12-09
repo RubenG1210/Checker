@@ -299,6 +299,15 @@ input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; }
 
 .sep { height: 1px; background: var(--line); margin: 12px 0; }
 
+.video {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #000;
+  border-radius: 12px;
+  object-fit: cover;
+  margin: 0 0 10px;
+}
+
 .sr {
   position: absolute;
   width: 1px;
