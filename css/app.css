@@ -308,6 +308,35 @@ input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; }
   margin: 0 0 10px;
 }
 
+/* The camera view holds a box that shows where to put the barcode. */
+.scan-view {
+  position: relative;
+  margin: 0 0 10px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #000;
+}
+.scan-view .video {
+  display: block;
+  margin: 0;
+  border-radius: 0;
+}
+.scan-frame {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 50%;
+  height: 40%;
+  min-height: 84px;
+  max-height: 180px;
+  transform: translateY(-50%);
+  border: 2px solid #fff;
+  border-radius: 10px;
+  /* This dark layer dims all of the view but the box. */
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
 .sr {
   position: absolute;
   width: 1px;

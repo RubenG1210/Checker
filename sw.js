@@ -1,6 +1,6 @@
 // Service worker. Same-origin GET only. Nothing from another host is cached.
 
-const CACHE = 'checker-v4';
+const CACHE = 'checker-v5';
 const ASSETS = [
   './',
   './index.html',
