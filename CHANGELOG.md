@@ -6,6 +6,10 @@ date, then tag that commit in GitHub.
 
 ## [Unreleased]
 
+- Barcode reading is stronger. The phone's own barcode reader is tried first
+  when the browser has one. Checker's reader now also reads a barcode that lies
+  up the photo instead of across it, and reads smaller bars. Photos are kept at
+  1400 px, not 1000 px. A blocked camera now says why.
 - Search hides near-duplicate foods. One entry per food name is shown, best
   data first. Tap the "One per food" chip in the search screen to see every
   copy.

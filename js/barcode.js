@@ -121,7 +121,7 @@ function decodeBits(bits) {
     if (a.value !== 1 || b.value !== 0 || c.value !== 1) continue;
 
     const unit = (a.len + b.len + c.len) / 3;
-    if (unit < 1.2) continue;
+    if (unit < 1.0) continue;
     const tolerance = unit * 0.8;
     if (
       Math.abs(a.len - unit) > tolerance ||
@@ -151,6 +151,33 @@ export function decodeEan13(imageData, { maxRows = 28 } = {}) {
   return null;
 }
 
+// A photo can hold the barcode across the frame instead of along it. Swapping
+// the axes lets the same reader look down the other direction.
+export function transposeImage(imageData) {
+  const { data, width, height } = imageData;
+  const out = new Uint8ClampedArray(data.length);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const from = (y * width + x) * 4;
+      const to = (x * height + y) * 4;
+      out[to] = data[from];
+      out[to + 1] = data[from + 1];
+      out[to + 2] = data[from + 2];
+      out[to + 3] = data[from + 3];
+    }
+  }
+  return { data: out, width: height, height: width };
+}
+
+// Looks along the rows, then along the columns. A photo of a tilted or upright
+// package is read this way.
+export function decodeEan13Any(imageData, options = {}) {
+  const first = decodeEan13(imageData, options);
+  if (first) return first;
+  if (!imageData || !imageData.data || !imageData.width || !imageData.height) return null;
+  return decodeEan13(transposeImage(imageData), options);
+}
+
 // UPC-A is EAN-13 with a leading zero.
 export function toDisplayCode(code) {
   if (typeof code !== 'string') return { code: '', format: 'ean13' };
@@ -168,14 +195,29 @@ export async function startCamera(video) {
   if (!cameraAvailable()) {
     throw new Error('The camera needs https:// or localhost. Use the photo button instead.');
   }
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: false,
-    video: {
-      facingMode: { ideal: 'environment' },
-      width: { ideal: 1280 },
-      height: { ideal: 720 },
-    },
-  });
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+    });
+  } catch (error) {
+    const name = error && error.name;
+    if (name === 'NotAllowedError' || name === 'SecurityError') {
+      throw new Error('The camera is blocked. Allow the camera for this site, then try again. A photo works without it.');
+    }
+    if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+      throw new Error('No camera found on this device. Use a photo instead.');
+    }
+    if (name === 'NotReadableError' || name === 'AbortError') {
+      throw new Error('The camera is busy in another app. Close that app, then try again.');
+    }
+    throw new Error('The camera did not start. Use a photo instead.');
+  }
   video.srcObject = stream;
   video.setAttribute('playsinline', '');
   video.muted = true;
