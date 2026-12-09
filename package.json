@@ -1,0 +1,13 @@
+{
+  "name": "checker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A free, private food and fitness diary. Phase 1.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "serve": "python3 -m http.server 8080",
+    "icons": "node tools/make-icons.mjs"
+  }
+}
