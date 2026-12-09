@@ -1,8 +1,9 @@
-// Checker phase 1. App shell, router and screens.
+// Checker phase 2. App shell, router and screens.
 // Safety rules in this file:
 //  - All user text goes through textContent (see ui.el).
 //  - No innerHTML, no eval, no remote code.
 //  - Every record is cleaned by validate.js before it is stored.
+//  - Network answers are cleaned with the same validators.
 
 import {
   addDays,
@@ -17,7 +18,7 @@ import {
   toast,
 } from './ui.js';
 import * as db from './db.js';
-import { ACTIVITY, GOALS } from './calc.js';
+import { ACTIVITY, GOALS, sumEntries } from './calc.js';
 import {
   LIMITS,
   MEALS,
@@ -29,23 +30,41 @@ import {
   profileTargets,
 } from './validate.js';
 import { applyBackup, buildBackup, downloadJson, parseBackup } from './backup.js';
+import { isValidKey as isValidUsdaKey } from './usda.js';
+import { screenAdd, foodForm, stopScan } from './add.js';
 
 const ROUTES = ['today', 'add', 'foods', 'settings'];
 
-const state = {
+export const state = {
   date: isoDate(),
   profile: null,
   foods: [],
   entries: [],
   water: [],
   route: 'today',
-  add: { query: '', meal: 'breakfast', food: null, editing: null },
+  add: {
+    query: '',
+    meal: 'breakfast',
+    food: null,
+    editing: null,
+    mode: 'mine',
+    results: [],
+    status: '',
+    busy: false,
+    remote: false,
+  },
+  scan: { active: false, stream: null, timer: 0, message: '', busy: false },
+  usdaKey: '',
+  usdaSaved: false,
+  usdaNote: '',
+  lastSearchAt: 0,
   installPrompt: null,
   armed: '',
   dbError: '',
 };
 
-const mealTitles = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snacks: 'Snacks' };
+export const mealTitles = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snacks: 'Snacks' };
+export const sourceNames = { custom: 'My food', openfoodfacts: 'Open Food Facts', usda: 'USDA' };
 
 // ---------------------------------------------------------------- utilities
 
@@ -59,21 +78,20 @@ function totalWater() {
 
 function entryKcal(entry) {
   const per100 = entry.per100g || {};
-  return ((Number(per100.kcal) || 0) * (Number(entry.grams) || 0)) / 100;
+  const kcal = Number(per100.kcal);
+  if (!Number.isFinite(kcal)) return 0;
+  return (kcal * (Number(entry.grams) || 0)) / 100;
 }
 
 function dayTotals() {
-  const totals = { kcal: 0, protein: 0, carb: 0, fat: 0, fibre: 0, sugar: 0, salt: 0, grams: 0 };
-  for (const entry of state.entries) {
-    const grams = Number(entry.grams) || 0;
-    const factor = grams / 100;
-    totals.grams += grams;
-    for (const key of ['kcal', 'protein', 'carb', 'fat', 'fibre', 'sugar', 'salt']) {
-      const value = Number((entry.per100g || {})[key]) || 0;
-      totals[key] += value * factor;
-    }
-  }
-  return totals;
+  return sumEntries(state.entries);
+}
+
+// A null nutrient means "no data", never zero.
+export function fmtMaybe(value, unknown = 0) {
+  if (!Number.isFinite(value)) return '—';
+  if (value === 0 && unknown > 0) return '—';
+  return unknown > 0 ? `${fmt.g(value)}+` : fmt.g(value);
 }
 
 function targets() {
@@ -82,8 +100,13 @@ function targets() {
   return profileTargets(state.profile, age);
 }
 
-function askConfirm(message) {
+export function askConfirm(message) {
   return window.confirm(message);
+}
+
+export function shortSource(food) {
+  const name = sourceNames[food.source] || sourceNames.custom;
+  return food.brand ? `${name} · ${food.brand}` : name;
 }
 
 // ---------------------------------------------------------------- data load
@@ -96,12 +119,12 @@ async function loadProfile() {
   }
 }
 
-async function loadFoods() {
+export async function loadFoods() {
   const stored = await db.all('foods');
   state.foods = (stored || []).map(cleanFood).filter(Boolean).sort(byName);
 }
 
-async function loadDay(date) {
+export async function loadDay(date) {
   const [entries, water] = await Promise.all([
     db.byDate('entries', date),
     db.byDate('water', date),
@@ -113,8 +136,15 @@ async function loadDay(date) {
   state.water = (water || []).map(cleanWater).filter(Boolean);
 }
 
+async function loadUsdaKey() {
+  const stored = await db.get('meta', 'usdaKey');
+  const key = stored && typeof stored.key === 'string' ? stored.key : '';
+  state.usdaKey = isValidUsdaKey(key) ? key : '';
+  state.usdaSaved = Boolean(state.usdaKey);
+}
+
 async function refresh() {
-  await Promise.all([loadProfile(), loadFoods(), loadDay(state.date)]);
+  await Promise.all([loadProfile(), loadFoods(), loadDay(state.date), loadUsdaKey()]);
 }
 
 // ---------------------------------------------------------------- shell
@@ -162,7 +192,7 @@ function renderNav() {
   }
 }
 
-function render() {
+export function render() {
   renderTopbar();
   renderNav();
   const main = document.getElementById('main');
@@ -202,12 +232,7 @@ function screenToday() {
 
   wrap.append(waterCard(t));
   for (const meal of MEALS) wrap.append(mealCard(meal));
-  wrap.append(
-    el(
-      'p',
-      { class: 'muted', text: 'Tap a meal to add food. Everything is saved on this phone.' }
-    )
-  );
+  wrap.append(el('p', { class: 'muted', text: 'Tap a meal to add food. Everything is saved on this phone.' }));
   return wrap;
 }
 
@@ -298,6 +323,7 @@ function calorieCard(t) {
 
 function macroCard(t) {
   const totals = dayTotals();
+  const unknown = totals.unknown || {};
   const card = el('div', { class: 'card' });
   card.append(el('h2', { text: 'Macros' }));
   const rows = [
@@ -313,7 +339,7 @@ function macroCard(t) {
         'div',
         { class: 'spread' },
         el('span', { text: row.label }),
-        el('span', { class: 'muted mono', text: `${fmt.g(value)} / ${fmt.g(row.target)} g` })
+        el('span', { class: 'muted mono', text: `${fmtMaybe(value, unknown[row.key] || 0)} / ${fmt.g(row.target)} g` })
       )
     );
     const bar = el('div', { class: `bar ${row.color}`, role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100' });
@@ -324,12 +350,19 @@ function macroCard(t) {
     card.append(line);
   }
   if (totals.kcal > 0) {
+    const extra = (label, key, unit) => {
+      const text = fmtMaybe(totals[key] || 0, unknown[key] || 0);
+      return text === '—' ? `${label} —` : `${label} ${text} ${unit}`;
+    };
     card.append(
       el('p', {
         class: 'muted',
-        text: `Fibre ${fmt.g(totals.fibre)} g · Sugar ${fmt.g(totals.sugar)} g · Salt ${fmt.g(totals.salt)} g`,
+        text: `${extra('Fibre', 'fibre', 'g')} · ${extra('Sugar', 'sugar', 'g')} · ${extra('Salt', 'salt', 'g')}`,
       })
     );
+    if ((unknown.fibre || 0) + (unknown.sugar || 0) + (unknown.salt || 0) > 0) {
+      card.append(el('p', { class: 'muted', text: 'A plus sign means some foods do not list that nutrient. A dash means no food lists it.' }));
+    }
   }
   return card;
 }
@@ -470,321 +503,15 @@ function openAdd(meal) {
   state.add.food = null;
   state.add.editing = null;
   state.add.query = '';
+  state.add.results = [];
+  state.add.status = '';
+  state.add.mode = 'mine';
+  state.add.remote = false;
   if (location.hash === '#/add') render();
   else location.hash = '#/add';
 }
 
 // ---------------------------------------------------------------- add food
-
-function screenAdd() {
-  const wrap = el('div');
-  wrap.append(
-    el(
-      'div',
-      { class: 'card' },
-      el('h2', { text: `Add food to ${mealTitles[state.add.meal]}` }),
-      el('p', { class: 'muted', text: `For ${relativeDay(state.date)}. Saved foods are on this phone.` }),
-      el('a', { class: 'btn small ghost', href: '#/today', text: '← Back to today' })
-    )
-  );
-
-  if (state.add.food) {
-    wrap.append(quantityPanel(state.add.food));
-    return wrap;
-  }
-  if (state.add.editing) {
-    wrap.append(foodForm(state.add.editing, true));
-    if (state.add.editing.id) wrap.append(el('div', { class: 'card' }, el('p', { class: 'muted', text: 'Editing a saved food changes the food for new entries only. Old entries keep their own numbers.' })));
-    return wrap;
-  }
-
-  wrap.append(savedFoodCard());
-  wrap.append(
-    el(
-      'div',
-      { class: 'card' },
-      el('h2', { text: 'New custom food' }),
-      el('p', { class: 'muted', text: 'Type the numbers from the package label, per 100 g or per 100 ml.' }),
-      el('button', {
-        class: 'btn primary block',
-        type: 'button',
-        text: 'Create a food',
-        onclick: () => {
-          state.add.editing = { name: '', brand: '', barcode: '', per100g: {}, servings: [] };
-          render();
-        },
-      })
-    )
-  );
-  return wrap;
-}
-
-function savedFoodCard() {
-  const card = el('div', { class: 'card flush' });
-  const head = el('div', { class: 'meal-head' }, el('h3', { text: 'Saved foods' }));
-  card.append(head);
-
-  const search = el('input', {
-    type: 'search',
-    placeholder: 'Search saved foods',
-    'aria-label': 'Search saved foods',
-    value: state.add.query,
-    autocomplete: 'off',
-  });
-  const searchWrap = el('div', null, search);
-  searchWrap.style.padding = '0 14px 12px';
-  card.append(searchWrap);
-
-  const listWrap = el('div');
-  card.append(listWrap);
-
-  const paint = () => {
-    clear(listWrap);
-    const query = state.add.query.toLowerCase();
-    const items = state.foods.filter((food) => !query || food.name.toLowerCase().includes(query));
-    if (items.length === 0) {
-      listWrap.append(
-        el('p', { class: 'muted', text: state.foods.length ? 'No food matches that word.' : 'No saved foods yet. Create one below.' })
-      );
-      listWrap.lastChild.style.padding = '0 14px 14px';
-      listWrap.lastChild.style.margin = '0';
-      return;
-    }
-    const list = el('ul', { class: 'list' });
-    for (const food of items.slice(0, 100)) {
-      const button = el('button', {
-        class: 'item',
-        type: 'button',
-        onclick: () => {
-          state.add.food = food;
-          render();
-        },
-      });
-      const left = el('span', { class: 'grow' });
-      left.append(
-        el('div', { text: food.name }),
-        el('div', { class: 'meta', text: `${fmt.kcal(food.per100g.kcal)} kcal per 100 g${food.brand ? ` · ${food.brand}` : ''}` })
-      );
-      button.append(left, el('span', { 'aria-hidden': 'true', text: '›' }));
-      list.append(el('li', null, button));
-    }
-    listWrap.append(list);
-  };
-
-  search.addEventListener('input', () => {
-    state.add.query = search.value.slice(0, 60);
-    paint();
-  });
-  paint();
-  return card;
-}
-
-function quantityPanel(food) {
-  const card = el('div', { class: 'card' });
-  card.append(
-    el('div', { class: 'spread' },
-      el('h2', { text: food.name }),
-      el('button', {
-        class: 'btn small ghost',
-        type: 'button',
-        text: 'Change',
-        onclick: () => {
-          state.add.food = null;
-          render();
-        },
-      })
-    )
-  );
-  card.append(
-    el('p', { class: 'muted', text: `${fmt.kcal(food.per100g.kcal)} kcal per 100 g · Protein ${fmt.g(food.per100g.protein)} g · Carbs ${fmt.g(food.per100g.carb)} g · Fat ${fmt.g(food.per100g.fat)} g` })
-  );
-
-  const gramsInput = el('input', {
-    type: 'text',
-    inputmode: 'decimal',
-    value: '100',
-    id: 'grams',
-    autocomplete: 'off',
-    'aria-describedby': 'preview',
-  });
-  card.append(el('div', { class: 'field' }, el('label', { for: 'grams', text: 'Amount in grams' }), gramsInput));
-
-  if (food.servings && food.servings.length) {
-    const chips = el('div', { class: 'chips' });
-    for (const serving of food.servings.slice(0, 10)) {
-      chips.append(
-        el('button', {
-          class: 'chip',
-          type: 'button',
-          text: `${serving.label} (${fmt.g(serving.grams)} g)`,
-          onclick: () => {
-            gramsInput.value = String(serving.grams);
-            updatePreview();
-          },
-        })
-      );
-    }
-    card.append(el('div', { class: 'field' }, el('span', { class: 'muted', text: 'Quick amounts' }), chips));
-  }
-
-  const preview = el('p', { id: 'preview', class: 'mono', text: '' });
-  card.append(preview);
-
-  const updatePreview = () => {
-    const grams = Number(String(gramsInput.value).replace(',', '.'));
-    if (!Number.isFinite(grams) || grams <= 0) {
-      preview.textContent = 'Type an amount in grams.';
-      return;
-    }
-    const factor = grams / 100;
-    preview.textContent = `${fmt.kcal(food.per100g.kcal * factor)} kcal · P ${fmt.g(food.per100g.protein * factor)} · C ${fmt.g(food.per100g.carb * factor)} · F ${fmt.g(food.per100g.fat * factor)}`;
-  };
-  gramsInput.addEventListener('input', updatePreview);
-  updatePreview();
-
-  const mealSelect = el('select', { id: 'meal' });
-  for (const meal of MEALS) {
-    const option = el('option', { value: meal, text: mealTitles[meal], selected: meal === state.add.meal });
-    mealSelect.append(option);
-  }
-  card.append(el('div', { class: 'field' }, el('label', { for: 'meal', text: 'Meal' }), mealSelect));
-
-  card.append(
-    el('button', {
-      class: 'btn primary block',
-      type: 'button',
-      text: 'Add to this day',
-      onclick: async () => {
-        const grams = Number(String(gramsInput.value).replace(',', '.'));
-        const record = cleanEntry({
-          id: newId(),
-          date: state.date,
-          meal: mealSelect.value,
-          name: food.name,
-          brand: food.brand,
-          foodId: food.id,
-          grams,
-          per100g: food.per100g,
-          createdAt: new Date().toISOString(),
-        });
-        if (!record) {
-          toast('That amount is not valid. Use 0.1 to 5000 g.');
-          return;
-        }
-        await db.put('entries', record);
-        await loadDay(state.date);
-        state.add.food = null;
-        location.hash = '#/today';
-        toast('Food added');
-      },
-    })
-  );
-  return card;
-}
-
-function foodForm(initial, isEditing) {
-  const card = el('div', { class: 'card' });
-  card.append(el('h2', { text: isEditing && initial.id ? 'Edit food' : 'New food' }));
-
-  const id = `food-${Math.random().toString(36).slice(2, 8)}`;
-  const fields = {};
-
-  const addField = (key, label, props = {}) => {
-    const input = el('input', Object.assign({ type: 'text', id: `${id}-${key}`, autocomplete: 'off' }, props));
-    fields[key] = input;
-    card.append(el('div', { class: 'field' }, el('label', { for: `${id}-${key}`, text: label }), input));
-    return input;
-  };
-
-  addField('name', 'Name', { value: initial.name || '', maxlength: String(LIMITS.text), required: 'required' });
-  addField('brand', 'Brand (optional)', { value: initial.brand || '', maxlength: String(LIMITS.brand) });
-  const kcalInput = addField('kcal', 'Energy per 100 g (kcal)', { inputmode: 'decimal', value: initial.per100g?.kcal ?? '' });
-  const proteinInput = addField('protein', 'Protein per 100 g (g)', { inputmode: 'decimal', value: initial.per100g?.protein ?? '' });
-  const carbInput = addField('carb', 'Carbs per 100 g (g)', { inputmode: 'decimal', value: initial.per100g?.carb ?? '' });
-  const fatInput = addField('fat', 'Fat per 100 g (g)', { inputmode: 'decimal', value: initial.per100g?.fat ?? '' });
-  const fibreInput = addField('fibre', 'Fibre per 100 g (g, optional)', { inputmode: 'decimal', value: initial.per100g?.fibre ?? '' });
-  const saltInput = addField('salt', 'Salt per 100 g (g, optional)', { inputmode: 'decimal', value: initial.per100g?.salt ?? '' });
-
-  const servingLabel = el('input', { type: 'text', id: `${id}-slabel`, maxlength: '40', autocomplete: 'off', placeholder: 'slice, cup, bottle' });
-  const servingGrams = el('input', { type: 'text', id: `${id}-sgrams`, inputmode: 'decimal', autocomplete: 'off', placeholder: '30' });
-  card.append(
-    el('div', { class: 'field' },
-      el('span', { class: 'muted', text: 'One serving (optional)' }),
-      el('div', { class: 'grid2' },
-        el('div', null, el('label', { for: `${id}-slabel`, text: 'Label' }), servingLabel),
-        el('div', null, el('label', { for: `${id}-sgrams`, text: 'Grams' }), servingGrams)
-      )
-    )
-  );
-
-  const error = el('p', { class: 'notice danger', text: '' });
-  error.hidden = true;
-  card.append(error);
-
-  const save = el('button', { class: 'btn primary block', type: 'button', text: isEditing && initial.id ? 'Save food' : 'Save and choose amount' });
-  card.append(save);
-
-  const showError = (message) => {
-    error.textContent = message;
-    error.hidden = false;
-  };
-
-  save.addEventListener('click', async () => {
-    error.hidden = true;
-    const per100g = {
-      kcal: kcalInput.value,
-      protein: proteinInput.value,
-      carb: carbInput.value,
-      fat: fatInput.value,
-      fibre: fibreInput.value,
-      salt: saltInput.value,
-    };
-    const servings = [];
-    if (servingLabel.value.trim() && servingGrams.value.trim()) {
-      servings.push({ label: servingLabel.value, grams: servingGrams.value });
-    }
-    const record = cleanFood({
-      id: initial.id,
-      name: fields.name.value,
-      brand: fields.brand.value,
-      per100g,
-      servings,
-      createdAt: initial.createdAt,
-    });
-    if (!record) {
-      showError('Check the fields. You need a name, and energy between 0 and 1000 kcal per 100 g. Other numbers must be 0 or more.');
-      return;
-    }
-    await db.put('foods', record);
-    await loadFoods();
-    state.add.editing = null;
-    state.add.food = record;
-    render();
-    toast('Food saved');
-  });
-
-  if (isEditing && initial.id) {
-    card.append(
-      el('button', {
-        class: 'btn danger block',
-        type: 'button',
-        text: 'Delete this food',
-        onclick: async () => {
-          if (!askConfirm(`Delete ${initial.name}? Days that already use it keep their numbers.`)) return;
-          await db.remove('foods', initial.id);
-          await loadFoods();
-          state.add.editing = null;
-          state.add.food = null;
-          render();
-          toast('Food deleted');
-        },
-      })
-    );
-  }
-  return card;
-}
-
-// ---------------------------------------------------------------- foods
 
 function screenFoods() {
   const wrap = el('div');
@@ -813,7 +540,7 @@ function screenFoods() {
       const left = el('span', { class: 'grow' });
       left.append(
         el('div', { text: food.name }),
-        el('div', { class: 'meta', text: `${fmt.kcal(food.per100g.kcal)} kcal / 100 g · P ${fmt.g(food.per100g.protein)} · C ${fmt.g(food.per100g.carb)} · F ${fmt.g(food.per100g.fat)}` })
+        el('div', { class: 'meta', text: `${fmt.kcal(food.per100g.kcal)} kcal / 100 g · P ${fmtMaybe(food.per100g.protein, 1)} · C ${fmtMaybe(food.per100g.carb, 1)} · F ${fmtMaybe(food.per100g.fat, 1)}` })
       );
       button.append(left, el('span', { 'aria-hidden': 'true', text: '›' }));
       list.append(el('li', null, button));
@@ -934,10 +661,89 @@ function screenSettings() {
   );
   wrap.append(card);
 
+  wrap.append(foodDataCard());
   wrap.append(backupCard());
   wrap.append(installCard());
   wrap.append(aboutCard());
   return wrap;
+}
+
+function foodDataCard() {
+  const card = el('div', { class: 'card' });
+  card.append(el('h2', { text: 'Food data' }));
+  card.append(
+    el('p', { class: 'muted', text: 'Search uses Open Food Facts. Barcode lookup uses Open Food Facts too. Both are free and need no key.' })
+  );
+  card.append(
+    el('p', { class: 'muted', text: 'USDA FoodData Central is optional. It is better for plain foods like rice, chicken or an apple. Get a free key at fdc.nal.usda.gov.' })
+  );
+
+  const keyInput = el('input', {
+    type: 'password',
+    id: 'usda-key',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    placeholder: state.usdaSaved ? 'Key saved' : 'Your USDA key',
+    value: '',
+  });
+  card.append(el('div', { class: 'field' }, el('label', { for: 'usda-key', text: 'USDA API key' }), keyInput));
+
+  const status = el('p', { class: 'muted', text: state.usdaSaved ? 'A USDA key is saved on this phone. It is never included in a backup.' : 'No USDA key. Search uses Open Food Facts only.' });
+
+  card.append(
+    el('div', { class: 'row', style: null },
+      el('button', {
+        class: 'btn',
+        type: 'button',
+        text: 'Save key',
+        onclick: async () => {
+          const key = keyInput.value.trim();
+          if (!isValidUsdaKey(key)) {
+            status.textContent = 'That key does not look right. Keys are 8 to 80 letters and digits.';
+            return;
+          }
+          await db.putWithKey('meta', 'usdaKey', { key });
+          await loadUsdaKey();
+          render();
+          toast('USDA key saved');
+        },
+      }),
+      state.usdaSaved
+        ? el('button', {
+            class: 'btn danger',
+            type: 'button',
+            text: 'Remove key',
+            onclick: async () => {
+              await db.remove('meta', 'usdaKey');
+              await loadUsdaKey();
+              render();
+              toast('USDA key removed');
+            },
+          })
+        : null
+    )
+  );
+  card.append(status);
+
+  card.append(
+    el('div', { class: 'sep' }),
+    el('button', {
+      class: 'btn block',
+      type: 'button',
+      text: 'Clear cached foods',
+      onclick: async () => {
+        await db.cacheClear();
+        toast('Cached foods cleared');
+      },
+    }),
+    el('p', { class: 'muted', text: 'Clearing the cache keeps your diary and saved foods. It only removes copies of web answers.' })
+  );
+
+  card.append(
+    el('div', { class: 'sep' }),
+    el('p', { class: 'muted', text: 'Data credits: Open Food Facts, Open Database License (ODbL). USDA FoodData Central, public domain.' })
+  );
+  return card;
 }
 
 function backupCard() {
@@ -1006,6 +812,8 @@ function backupCard() {
     state.foods = [];
     state.entries = [];
     state.water = [];
+    state.usdaKey = '';
+    state.usdaSaved = false;
     await refresh();
     render();
     toast('All data deleted');
@@ -1016,7 +824,7 @@ function backupCard() {
 }
 
 function deletesNote() {
-  return el('p', { class: 'muted', text: 'This removes the profile, foods, diary and water from this browser. It cannot be undone. Export first.' });
+  return el('p', { class: 'muted', text: 'This removes the profile, foods, diary, water and the USDA key from this browser. It cannot be undone. Export first.' });
 }
 
 function installCard() {
@@ -1059,8 +867,8 @@ function aboutCard() {
   const card = el('div', { class: 'card' });
   card.append(
     el('h2', { text: 'About' }),
-    el('p', { text: 'Checker phase 1. A free food and water diary. Photo, barcode and exercise arrive in later phases.' }),
-    el('p', { class: 'muted', text: 'Your data stays on this device. No account, no analytics, no ads.' }),
+    el('p', { text: 'Checker phase 2. A free food and water diary with barcode scan and web search. Exercise and AI arrive in later phases.' }),
+    el('p', { class: 'muted', text: 'Your diary stays on this device. Search words and barcodes go to the food database, nothing else.' }),
     el('p', { class: 'muted', text: 'Estimates only. Not medical advice.' })
   );
   return card;
@@ -1089,7 +897,10 @@ function wireInstall() {
 function route() {
   const raw = location.hash.replace(/^#\/?/, '').split('?')[0];
   state.route = ROUTES.includes(raw) ? raw : 'today';
-  if (state.route !== 'add') state.add.food = null;
+  if (state.route !== 'add') {
+    state.add.food = null;
+    stopScan();
+  }
   render();
 }
 
