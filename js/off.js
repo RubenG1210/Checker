@@ -105,7 +105,51 @@ export function foodFromHit(hit) {
     servings: servingsFrom(hit.serving_size, hit.serving_quantity),
     source: OFF_SOURCE,
     quality: 'crowd',
+    // Signals for the "one per food" filter. Not stored with the food.
+    scans: num(hit.unique_scans_n) || 0,
+    completeness: num(hit.completeness) || 0,
   };
+}
+
+// Lower-case, no accents, no punctuation. "Banana" and "banana!" match.
+export function normaliseName(name) {
+  return String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// A higher score means a more useful entry: more nutrients filled in, more
+// people scanned it, and a more complete record on Open Food Facts.
+export function scoreFood(food) {
+  if (!food || !food.per100g) return -1;
+  const keys = ['protein', 'carb', 'fat', 'fibre', 'sugar', 'salt'];
+  const filled = keys.filter((key) => food.per100g[key] !== null && food.per100g[key] !== undefined).length;
+  let score = filled * 6;
+  const scans = Number(food.scans);
+  if (Number.isFinite(scans) && scans > 0) score += Math.min(24, Math.log10(scans + 1) * 10);
+  const completeness = Number(food.completeness);
+  if (Number.isFinite(completeness)) score += Math.min(20, completeness * 20);
+  if (Array.isArray(food.servings) && food.servings.length) score += 2;
+  return score;
+}
+
+// Keeps one entry for each food name: the best score wins, and the list comes
+// back best first. This stops ten copies of the same food with different
+// numbers from filling the screen.
+export function dedupeFoods(foods) {
+  const best = new Map();
+  for (const food of foods || []) {
+    if (!food) continue;
+    const key = normaliseName(food.name);
+    if (!key) continue;
+    const current = best.get(key);
+    if (!current || scoreFood(food) > scoreFood(current)) best.set(key, food);
+  }
+  return [...best.values()].sort((a, b) => scoreFood(b) - scoreFood(a));
 }
 
 export function foodsFromSearch(payload) {

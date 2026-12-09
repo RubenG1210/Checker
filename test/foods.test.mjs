@@ -2,12 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  dedupeFoods,
   foodFromHit,
   foodFromProduct,
   foodsFromSearch,
   kcalFromNutriments,
   mapNutriments,
+  normaliseName,
   productFromPayload,
+  scoreFood,
 } from '../js/off.js';
 import { isValidKey, mapUsdaFood } from '../js/usda.js';
 import { cleanEntry, cleanFood, cleanPer100g } from '../js/validate.js';
@@ -151,4 +154,54 @@ test('an entry copies the unknown nutrients of its food', () => {
   assert.equal(entry.per100g.protein, null);
   assert.equal(entry.per100g.fibre, 10);
   assert.equal(entry.quality, 'crowd');
+});
+
+test('food names normalise for the one per food filter', () => {
+  assert.equal(normaliseName('Crème Brûlée!'), 'creme brulee');
+  assert.equal(normaliseName('  Whole   Oats '), 'whole oats');
+  assert.equal(normaliseName(null), '');
+});
+
+const per = (over = {}) => ({
+  kcal: 89,
+  protein: 1.1,
+  carb: null,
+  fat: null,
+  fibre: null,
+  sugar: null,
+  salt: null,
+  ...over,
+});
+
+test('one per food keeps the entry that has more data', () => {
+  const thin = { name: 'Banana', per100g: per(), servings: [], scans: 2 };
+  const full = { name: 'banana', per100g: per({ carb: 22.8, fat: 0.3, fibre: 2.6, sugar: 12, salt: 0 }), servings: [], scans: 400 };
+  assert.ok(scoreFood(full) > scoreFood(thin));
+  const out = dedupeFoods([thin, full]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0], full);
+});
+
+test('one per food keeps different foods and sorts the best first', () => {
+  const banana = { name: 'Banana', per100g: per({ carb: 22.8, fat: 0.3, fibre: 2.6 }), servings: [], scans: 300 };
+  const chips = { name: 'Banana chips', per100g: per({ kcal: 519 }), servings: [], scans: 50 };
+  const oat = { name: 'Oats', per100g: per({ kcal: 380 }), servings: [{ label: '1 cup', grams: 40 }], scans: 900 };
+  const out = dedupeFoods([chips, banana, oat]);
+  assert.equal(out.length, 3);
+  assert.equal(out[out.length - 1].name, 'Banana chips');
+  for (let i = 1; i < out.length; i += 1) {
+    assert.ok(scoreFood(out[i - 1]) >= scoreFood(out[i]));
+  }
+});
+
+test('one per food copes with an empty list and bad entries', () => {
+  assert.deepEqual(dedupeFoods([]), []);
+  assert.deepEqual(dedupeFoods(null), []);
+  assert.equal(dedupeFoods([null, undefined]).length, 0);
+});
+
+test('a search hit carries the scan count for the filter', () => {
+  const food = foodFromHit({ ...product, unique_scans_n: 1200, completeness: 0.75 });
+  assert.equal(food.scans, 1200);
+  assert.equal(food.completeness, 0.75);
 });

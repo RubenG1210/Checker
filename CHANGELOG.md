@@ -4,6 +4,12 @@ Newest first. To add an entry: when a phase is finished and
 `node --test test/*.test.mjs` passes, add a new section at the top with today's
 date, then tag that commit in GitHub.
 
+## [Unreleased]
+
+- Search hides near-duplicate foods. One entry per food name is shown, best
+  data first. Tap the "One per food" chip in the search screen to see every
+  copy.
+
 ## [0.2] - 2026-12-09
 
 Tag `v0.2-phase2`, commit `07cd95b`.
