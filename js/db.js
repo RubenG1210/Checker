@@ -1,8 +1,8 @@
 // IndexedDB layer. Data never leaves the device.
 
 const DB_NAME = 'checker';
-const DB_VERSION = 1;
-const STORES = ['profile', 'foods', 'entries', 'water', 'meta'];
+const DB_VERSION = 2;
+const STORES = ['profile', 'foods', 'entries', 'water', 'meta', 'cache'];
 
 let dbPromise = null;
 
@@ -25,6 +25,7 @@ export function openDb() {
         db.createObjectStore('water', { keyPath: 'id' }).createIndex('date', 'date');
       }
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
+      if (!db.objectStoreNames.contains('cache')) db.createObjectStore('cache', { keyPath: 'key' });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error('Cannot open the local database.'));
@@ -127,4 +128,23 @@ export function counts() {
         tx.onerror = () => reject(tx.error);
       })
   );
+}
+
+// Small key/value cache for network answers, with a time limit.
+export async function cacheGet(key, maxAgeMs) {
+  const entry = await get('cache', key);
+  if (!entry || typeof entry.at !== 'number') return null;
+  if (Number.isFinite(maxAgeMs) && Date.now() - entry.at > maxAgeMs) return null;
+  return 'value' in entry ? entry.value : null;
+}
+
+export function cachePut(key, value) {
+  return put('cache', { key: String(key), at: Date.now(), value });
+}
+
+export function cacheClear() {
+  return run('cache', 'readwrite', (store) => {
+    store.clear();
+    return true;
+  });
 }

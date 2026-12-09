@@ -72,7 +72,21 @@ test('scale per 100 g', () => {
   assert.equal(scaled.protein, 15);
   assert.equal(scaled.carb, 30);
   assert.equal(scaled.fat, 7.5);
-  assert.equal(scaled.fibre, 0);
+  // A nutrient the food does not list stays unknown, never zero.
+  assert.equal(scaled.fibre, null);
+});
+
+test('unknown nutrients are counted, not added as zero', () => {
+  const total = sumEntries([
+    { grams: 100, per100g: { kcal: 100, protein: 10, fibre: 2 } },
+    { grams: 100, per100g: { kcal: 100, protein: null, fibre: null } },
+  ]);
+  assert.equal(total.kcal, 200);
+  assert.equal(total.protein, 10);
+  assert.equal(total.fibre, 2);
+  assert.equal(total.unknown.protein, 1);
+  assert.equal(total.unknown.fibre, 1);
+  assert.equal(total.unknown.salt, 2);
 });
 
 test('sum entries adds days', () => {

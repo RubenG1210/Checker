@@ -88,21 +88,29 @@ export function scalePer100g(per100g, grams) {
   const out = { grams };
   const keys = ['kcal', 'protein', 'carb', 'fat', 'fibre', 'sugar', 'salt'];
   for (const key of keys) {
-    const value = Number(per100g && per100g[key]);
-    out[key] = Number.isFinite(value) ? (value * grams) / 100 : 0;
+    const raw = per100g ? per100g[key] : null;
+    if (raw === null || raw === undefined || raw === '') {
+      out[key] = null; // unknown, not zero
+      continue;
+    }
+    const value = Number(raw);
+    out[key] = Number.isFinite(value) ? (value * grams) / 100 : null;
   }
   return out;
 }
 
 export function sumEntries(entries) {
   const total = { grams: 0, kcal: 0, protein: 0, carb: 0, fat: 0, fibre: 0, sugar: 0, salt: 0 };
+  const unknown = { kcal: 0, protein: 0, carb: 0, fat: 0, fibre: 0, sugar: 0, salt: 0 };
   for (const entry of entries || []) {
     const scaled = scalePer100g(entry.per100g || {}, Number(entry.grams) || 0.1);
     total.grams += scaled.grams;
     for (const key of ['kcal', 'protein', 'carb', 'fat', 'fibre', 'sugar', 'salt']) {
-      total[key] += scaled[key];
+      if (scaled[key] === null) unknown[key] += 1;
+      else total[key] += scaled[key];
     }
   }
+  total.unknown = unknown;
   return total;
 }
 

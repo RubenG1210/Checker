@@ -31,6 +31,9 @@ export const LIMITS = {
 
 export const MEALS = ['breakfast', 'lunch', 'dinner', 'snacks'];
 
+export const FOOD_SOURCES = ['custom', 'openfoodfacts', 'usda'];
+export const FOOD_QUALITIES = ['label', 'curated', 'crowd', 'model'];
+
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
@@ -107,8 +110,12 @@ export function cleanPer100g(input) {
   if (!isPlainObject(input)) return null;
   const kcal = cleanNumber(input.kcal, 0, LIMITS.kcalPer100, { required: true, decimals: 1 });
   if (kcal === null) return null;
-  const field = (key, max = LIMITS.macroPer100, decimals = 1) =>
-    cleanNumber(input[key], 0, max, { decimals }) || 0;
+  // A missing nutrient stays null, so a total never shows a false zero.
+  const field = (key, max = LIMITS.macroPer100, decimals = 1) => {
+    const raw = input[key];
+    if (raw === null || raw === undefined || raw === '') return null;
+    return cleanNumber(raw, 0, max, { decimals });
+  };
   return {
     kcal,
     protein: field('protein'),
@@ -147,7 +154,8 @@ export function cleanFood(input) {
     servingLabel: cleanText(input.servingLabel, 40),
     per100g,
     servings: cleanServings(input.servings),
-    source: 'custom',
+    source: FOOD_SOURCES.includes(input.source) ? input.source : 'custom',
+    quality: FOOD_QUALITIES.includes(input.quality) ? input.quality : 'label',
     createdAt: cleanText(input.createdAt, 40) || new Date().toISOString(),
   };
 }
@@ -173,6 +181,7 @@ export function cleanEntry(input) {
     grams,
     per100g,
     note: cleanMultiline(input.note, LIMITS.note),
+    quality: FOOD_QUALITIES.includes(input.quality) ? input.quality : 'label',
     createdAt: cleanText(input.createdAt, 40) || new Date().toISOString(),
   };
 }
