@@ -75,7 +75,7 @@ tag in GitHub.
 
 ```
 python3 -m http.server 8080     # then open http://localhost:8080
-node --test test/*.test.mjs    # 59 unit tests
+node --test test/*.test.mjs    # 63 unit tests
 node tools/make-icons.mjs      # redraws the icons
 ```
 
@@ -378,11 +378,20 @@ Barcode:
   A photo of a barcode that fills about half the frame reads best.
 - The camera checks about four frames a second. The phone's own reader is asked
   about once a second.
-- Start the camera (rear lens if the phone has one) and hold the barcode in the
-  frame. The app also reads a photo, or a number you type. The typed number
-  always works, with or without the spaces on the package.
+- Start the camera (rear lens if the phone has one). A white box shows where to
+  put the barcode: fill the box, with the bars across it, and keep the phone
+  still. The rest of the view is dark, so the box is easy to find. The app also
+  reads a photo, or a number you type. The typed number always works, with or
+  without the spaces on the package.
+- A US pack often shows 12 digits (UPC-A). Open Food Facts keeps that product
+  with 13 digits and a zero in front. Checker tries both forms, so either
+  number finds the product.
+- Salt is worked out from sodium when a label gives only sodium. The serving
+  grams are read from labels like "1 cup (30 g)". A product name is read from
+  its English or generic field when the main name is empty.
 - The number goes to Open Food Facts. On a hit you get the amount screen. On a
-  miss the app says so and offers a custom food.
+  miss the app says so and offers a custom food. A typed number with a wrong
+  check digit gets a hint to check the digits.
 - Every product is cached for 30 days, so a second scan of the same box works
   offline.
 - Fast-moving barcodes on curved packs are hard to read. If a scan fails, use
