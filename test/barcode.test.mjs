@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { decodeEan13, isValidEan13, toDisplayCode } from '../js/barcode.js';
+import {
+  decodeEan13,
+  decodeEan13Any,
+  isValidEan13,
+  toDisplayCode,
+  transposeImage,
+} from '../js/barcode.js';
 
 // Tables copied on purpose: the test must not read from the code it tests.
 const L = [
@@ -108,4 +114,15 @@ test('refuses a blank image and a flat grey image', () => {
 
 test('refuses an inverted barcode (light bars on dark)', () => {
   assert.equal(decodeEan13(imageFor('4006381333931', { invert: true })), null);
+});
+
+test('reads a barcode that runs down the photo instead of across it', () => {
+  const upright = imageFor('4006381333931', { module: 3, height: 90 });
+  const turned = transposeImage(upright);
+  assert.equal(decodeEan13(turned), null);
+  assert.equal(decodeEan13Any(turned), '4006381333931');
+});
+
+test('reads a small barcode with 2 pixels per bar', () => {
+  assert.equal(decodeEan13Any(imageFor('4006381333931', { module: 2, height: 40 })), '4006381333931');
 });
