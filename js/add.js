@@ -13,6 +13,7 @@ import {
   decodeEan13Any,
   grabFrame,
   imageToImageData,
+  isValidEan13,
   startCamera,
   stopCamera,
 } from './barcode.js';
@@ -293,6 +294,7 @@ function scanCard() {
   if (state.scan.busy) card.append(el('p', { class: 'notice', text: 'Checking the barcode…' }));
 
   if (state.scan.active) {
+    const view = el('div', { class: 'scan-view' });
     const video = el('video', {
       id: 'scan-video',
       class: 'video',
@@ -301,8 +303,11 @@ function scanCard() {
       playsinline: 'playsinline',
       'aria-label': 'Camera view',
     });
+    // The box shows the user where to put the barcode. The bars should run
+    // across the box, not up and down it.
+    view.append(video, el('div', { class: 'scan-frame', 'aria-hidden': 'true' }));
     const canvas = el('canvas', { id: 'scan-canvas', class: 'sr' });
-    card.append(video, canvas);
+    card.append(view, canvas);
     card.append(
       el('div', { class: 'row' }, el('button', {
         class: 'btn block',
@@ -315,7 +320,7 @@ function scanCard() {
         },
       }))
     );
-    card.append(el('p', { class: 'muted', text: 'Hold the barcode inside the frame, about 15 cm away, with good light.' }));
+    card.append(el('p', { class: 'muted', text: 'Put the barcode inside the box. Fill the box, keep the phone still, and use good light.' }));
   } else {
     card.append(el('p', { class: 'muted', text: 'The camera reads EAN-13 and UPC-A barcodes. Nothing leaves your phone except the number.' }));
     if (cameraAvailable()) {
@@ -376,14 +381,14 @@ function scanCard() {
     type: 'text',
     inputmode: 'numeric',
     id: 'barcode-manual',
-    placeholder: 'Type the 13 digits',
+    placeholder: 'For example: 3017620422003',
     'aria-label': 'Barcode number',
     autocomplete: 'off',
     maxlength: '14',
   });
   card.append(
     el('div', { class: 'field', style: null },
-      el('label', { for: 'barcode-manual', text: 'Or type the number under the barcode' }),
+      el('label', { for: 'barcode-manual', text: 'Or type the number under the bars' }),
       manual,
       el('button', {
         class: 'btn block',
@@ -391,7 +396,8 @@ function scanCard() {
         text: 'Look up',
         onclick: () => lookupCode(manual.value),
       })
-    )
+    ),
+    el('p', { class: 'muted', text: 'Type all 12 or 13 digits. Spaces and dashes are fine.' })
   );
   return card;
 }
@@ -481,6 +487,14 @@ async function decodePhoto(file) {
   return decodeEan13Any(frame, { maxRows: 80 });
 }
 
+// The last digit of an EAN-13 or UPC-A code is a check digit. A code that fails
+// the check has a typing mistake, so the app says so.
+function checkDigitNote(digits) {
+  if (digits.length === 12) return isValidEan13(`0${digits}`) ? '' : 'The last digit does not match the other digits. Check them. ';
+  if (digits.length === 13) return isValidEan13(digits) ? '' : 'The last digit does not match the other digits. Check them. ';
+  return '';
+}
+
 async function lookupCode(rawCode) {
   const digits = String(rawCode || '').replace(/\D/g, '');
   if (digits.length < 6) {
@@ -490,6 +504,7 @@ async function lookupCode(rawCode) {
   }
   if (state.scan.busy) return;
   stopScan();
+  const badCheck = checkDigitNote(digits);
   state.scan.busy = true;
   state.scan.message = `Looking up ${digits}…`;
   render();
@@ -512,7 +527,7 @@ async function lookupCode(rawCode) {
       adoptFood(clean, true);
       return;
     }
-    state.scan.message = `No product for ${digits}. You can add it as a custom food.`;
+    state.scan.message = `No product for ${digits}. ${badCheck}You can add it as a custom food.`;
   } catch (error) {
     state.scan.busy = false;
     state.scan.message = error.message;
