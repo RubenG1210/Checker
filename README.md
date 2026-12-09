@@ -75,7 +75,7 @@ tag in GitHub.
 
 ```
 python3 -m http.server 8080     # then open http://localhost:8080
-node --test test/*.test.mjs    # 52 unit tests
+node --test test/*.test.mjs    # 57 unit tests
 node tools/make-icons.mjs      # redraws the icons
 ```
 
@@ -83,7 +83,7 @@ What works right now:
 
 - Diary for any day, with breakfast, lunch, dinner and snacks.
 - Custom foods with per-100 g numbers, servings, and a gram picker.
-- Food search in Open Food Facts, with a cache.
+- Food search in Open Food Facts, with a cache and a one-per-food filter.
 - Barcode scan with the camera, from a photo, or by typing the number.
 - Optional USDA search with your own free key.
 - Profile targets from Mifflin-St Jeor, with an optional calorie override.
@@ -354,6 +354,9 @@ Search:
 
 - The word goes to `search.openfoodfacts.org`. Up to 12 foods come back, each
   with energy and macros per 100 g.
+- **One per food** is on by default. The same food often appears many times with
+  different numbers. The filter keeps one entry for each food name: the one with
+  more nutrients filled in and more scans. Tap the chip to see every copy.
 - One search every 1.2 seconds at most. The answer is cached for 7 days, so a
   repeat search works offline.
 - If you saved a USDA key, its results are added to the same list and marked
@@ -721,6 +724,8 @@ Phase 2 — data (done)
 - [x] USDA search with the user's own free key (optional)
 - [x] Food quality marks and "no data" handling: a nutrient that a food does
       not list shows a dash, never a false zero
+- [x] One food per name in search, so the same food cannot fill the list with
+      different numbers
 
 Phase 3 — exercise
 
