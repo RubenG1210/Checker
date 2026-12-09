@@ -14,10 +14,14 @@ const SEARCH_URL = 'https://search.openfoodfacts.org/search';
 const PRODUCT_FIELDS = [
   'code',
   'product_name',
+  'product_name_en',
+  'generic_name',
+  'generic_name_en',
   'brands',
   'quantity',
   'serving_size',
   'serving_quantity',
+  'serving_quantity_unit',
   'nutriments',
 ].join(',');
 const TIMEOUT_MS = 12000;
@@ -41,6 +45,8 @@ export function kcalFromNutriments(nutriments) {
 
 export function mapNutriments(nutriments) {
   const n = nutriments || {};
+  const salt = num(n.salt_100g);
+  const sodium = num(n.sodium_100g);
   return {
     kcal: kcalFromNutriments(n),
     protein: num(n.proteins_100g),
@@ -48,7 +54,12 @@ export function mapNutriments(nutriments) {
     fat: num(n.fat_100g),
     fibre: num(n.fiber_100g),
     sugar: num(n.sugars_100g),
-    salt: num(n.salt_100g),
+    // Some labels give sodium, not salt. Salt is sodium times 2.5.
+    salt: salt !== null && salt >= 0
+      ? salt
+      : sodium !== null && sodium >= 0
+        ? Math.round(sodium * 2.5 * 1000) / 1000
+        : null,
   };
 }
 
@@ -65,17 +76,44 @@ function normalizeCode(value) {
   return digits.length >= 6 && digits.length <= 14 ? digits : '';
 }
 
-function servingsFrom(servingSize, servingQuantity) {
-  const grams = num(servingQuantity);
-  if (grams === null || grams <= 0) return [];
-  const label = String(servingSize || '').trim().slice(0, 40) || 'serving';
-  return [{ label, grams }];
+// A serving size such as "1 cup (30 g)" or "250 ml" holds its grams in the
+// text. This reads the first number that has a weight or volume unit.
+function gramsFromText(text) {
+  const match = String(text || '')
+    .replace(',', '.')
+    .match(/(\d+(?:\.\d+)?)\s*(kg|g|gr|grs|grams?|ml|cl|l)\b/i);
+  if (!match) return null;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  const unit = match[2].toLowerCase();
+  if (unit === 'kg' || unit === 'l') return value * 1000;
+  if (unit === 'cl') return value * 10;
+  return value;
+}
+
+function servingsFrom(servingSize, servingQuantity, servingUnit) {
+  let grams = num(servingQuantity);
+  if (grams === null || grams <= 0) grams = gramsFromText(servingSize);
+  if (grams === null || grams <= 0 || grams > 5000) return [];
+  const text = String(servingSize || '').trim().slice(0, 40);
+  const unit = String(servingUnit || '').trim().toLowerCase();
+  const label = text || `${Math.round(grams * 10) / 10} ${unit === 'ml' ? 'ml' : 'g'}`;
+  return [{ label, grams: Math.round(grams * 10) / 10 }];
+}
+
+// The product name is not always in the first field.
+function productName(product) {
+  for (const key of ['product_name', 'product_name_en', 'generic_name', 'generic_name_en']) {
+    const text = String(product[key] || '').trim();
+    if (text) return text;
+  }
+  return '';
 }
 
 export function foodFromProduct(product) {
   if (!product || typeof product !== 'object') return null;
   const code = normalizeCode(product.code);
-  const name = String(product.product_name || '').trim();
+  const name = productName(product);
   const per100g = mapNutriments(product.nutriments);
   if (!code || !name || per100g.kcal === null) return null;
   return {
@@ -84,10 +122,22 @@ export function foodFromProduct(product) {
     brand: firstBrand(product.brands).slice(0, 60),
     barcode: code,
     per100g,
-    servings: servingsFrom(product.serving_size, product.serving_quantity),
+    servings: servingsFrom(product.serving_size, product.serving_quantity, product.serving_quantity_unit),
     source: OFF_SOURCE,
     quality: 'crowd',
   };
+}
+
+// A US barcode is often printed with 12 digits (UPC-A). Open Food Facts keeps
+// that product as the 13-digit form with a zero in front. Some packs print 13
+// digits for the same product. The app tries each form of the number.
+export function candidateCodes(code) {
+  const digits = String(code || '').replace(/\D/g, '').slice(0, 14);
+  if (digits.length < 6) return [];
+  const out = [digits];
+  if (digits.length === 12) out.push(`0${digits}`);
+  else if (digits.length === 13 && digits.startsWith('0')) out.push(digits.slice(1));
+  return [...new Set(out)];
 }
 
 export function foodFromHit(hit) {
@@ -102,7 +152,7 @@ export function foodFromHit(hit) {
     brand: firstBrand(hit.brands).slice(0, 60),
     barcode: code,
     per100g,
-    servings: servingsFrom(hit.serving_size, hit.serving_quantity),
+    servings: servingsFrom(hit.serving_size, hit.serving_quantity, hit.serving_quantity_unit),
     source: OFF_SOURCE,
     quality: 'crowd',
     // Signals for the "one per food" filter. Not stored with the food.
@@ -209,12 +259,16 @@ async function getJson(url, signal) {
 }
 
 export async function fetchProduct(code, { signal } = {}) {
-  const clean = normalizeCode(code);
-  if (!clean) throw new Error('That barcode is not a valid number.');
-  const url = `${PRODUCT_URL}/${encodeURIComponent(clean)}.json?fields=${PRODUCT_FIELDS}`;
-  const result = await getJson(url, signal);
-  if (result.notFound) return null;
-  return productFromPayload(result.data);
+  const codes = candidateCodes(code);
+  if (!codes.length) throw new Error('That barcode is not a valid number.');
+  for (const clean of codes) {
+    const url = `${PRODUCT_URL}/${encodeURIComponent(clean)}.json?fields=${PRODUCT_FIELDS}`;
+    const result = await getJson(url, signal);
+    if (result.notFound) continue;
+    const food = productFromPayload(result.data);
+    if (food) return food;
+  }
+  return null;
 }
 
 export async function searchFoods(query, { signal } = {}) {
