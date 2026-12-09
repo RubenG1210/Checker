@@ -8,12 +8,14 @@ also plan workouts.
 No subscription. No ads. No account needed. You bring your own Groq API key, and
 the app runs on your phone as a web app.
 
-Status: **planning**. No app code yet. This README is the full specification.
+Status: **phase 1 is built**. The diary, profile targets, water and backup work
+on this phone. Barcode, exercise and AI come in the next phases.
 
 ---
 
 ## Table of contents
 
+0. [Run it (phase 1)](#0-run-it-phase-1)
 1. [What Checker is](#1-what-checker-is)
 2. [Who it is for](#2-who-it-is-for)
 3. [How it compares to Cronometer and MyFitnessPal](#3-how-it-compares-to-cronometer-and-myfitnesspal)
@@ -39,6 +41,29 @@ Status: **planning**. No app code yet. This README is the full specification.
 23. [Glossary](#23-glossary)
 24. [Sources](#24-sources)
 25. [License and attribution](#25-license-and-attribution)
+
+---
+
+## 0. Run it (phase 1)
+
+```
+python3 -m http.server 8080     # then open http://localhost:8080
+node --test test/*.test.mjs    # 30 unit tests
+node tools/make-icons.mjs      # redraws the icons
+```
+
+What works right now:
+
+- Diary for any day, with breakfast, lunch, dinner and snacks.
+- Custom foods with per-100 g numbers, servings, and a gram picker.
+- Profile targets from Mifflin-St Jeor, with an optional calorie override.
+- Water with quick add and undo.
+- JSON export and hardened JSON import.
+- Install to the home screen; offline shell.
+- Strict Content Security Policy, no innerHTML, no network calls at all.
+
+Not yet: barcode, search of public databases, exercise, AI. Phase 1 is metric
+only (kg, cm, ml, g).
 
 ---
 
@@ -616,11 +641,11 @@ Say these things in the app, not only in this file.
 
 Phase 1 — diary
 
-- [ ] App shell, routing, service worker, install prompts for iOS and Android
-- [ ] Profile and targets (Mifflin-St Jeor)
-- [ ] Food log with custom foods and servings
-- [ ] Water
-- [ ] JSON export and import
+- [x] App shell, routing, service worker, install prompts for iOS and Android
+- [x] Profile and targets (Mifflin-St Jeor)
+- [x] Food log with custom foods and servings
+- [x] Water
+- [x] JSON export and import
 
 Phase 2 — data
 
@@ -653,27 +678,28 @@ Phase 5 — polish
 
 ## 21. For developers
 
-Planned stack: plain HTML, CSS and JavaScript modules. No framework needed for
-this size. That keeps the code readable and the app fast on an old phone.
+Stack: plain HTML, CSS and JavaScript modules. No framework needed for this
+size. That keeps the code readable and the app fast on an old phone.
 
 ```
 /
 ├─ index.html
 ├─ manifest.webmanifest
-├─ sw.js                 service worker
+├─ sw.js                 service worker (same-origin cache only)
 ├─ css/app.css
 ├─ js/
 │  ├─ app.js             router and screens
+│  ├─ ui.js              DOM helpers, dates, formatting
 │  ├─ db.js              IndexedDB wrapper
 │  ├─ calc.js            BMR, TDEE, MET, macros (pure, tested)
-│  ├─ food.js            Open Food Facts + USDA + cache
-│  ├─ scan.js            ZXing WASM + camera + gallery fallback
-│  ├─ ai.js              Groq vision, Whisper, chat + JSON validation
-│  ├─ workout.js         routines, sets, volume
-│  └─ export.js          JSON and CSV
-├─ data/met.js           MET table with sources
-└─ test/                 unit tests for calc.js
+│  ├─ validate.js        sanitizers and record validators
+│  └─ backup.js          JSON export and hardened import
+├─ test/                 unit tests
+├─ tools/make-icons.mjs  draws the PNG icons with no dependencies
+└─ icons/
 ```
+
+Later phases add `food.js`, `scan.js`, `ai.js`, `workout.js` and `data/met.js`.
 
 Rules for contributions:
 
@@ -685,6 +711,20 @@ Rules for contributions:
 Local run: any static server, for example `python3 -m http.server 8080`. Open
 `http://localhost:8080`. Camera works on localhost, because browsers treat it as
 secure.
+
+Tests: `node --test test/*.test.mjs`. They cover every formula and every
+validator, including hostile backup files.
+
+Security rules this code follows:
+
+- A strict CSP in `index.html`: no inline script, no inline style attribute, no
+  remote host, `connect-src 'none'` in phase 1.
+- No `innerHTML`, no `eval`, no `new Function`.
+- Every record is rebuilt field by field in `validate.js`, so a strange key in a
+  backup file is dropped, and `__proto__` is rejected.
+- Import caps the file at 5 MB and the record count, and reports what it skipped.
+- The AI key does not exist in phase 1. When it arrives, it will live in its own
+  store and never go into an export.
 
 ## 22. FAQ
 
